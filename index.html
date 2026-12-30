@@ -40,7 +40,7 @@ td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left}.num{
 #login{max-width:340px;margin:12vh auto}
 @media(max-width:760px){#app{display:block;padding-bottom:80px}
 aside{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;justify-content:space-around;padding:8px 4px}
-aside h1{display:none}aside button{flex-direction:column;align-items:center;gap:0;font-size:12px;padding:6px 8px}main{padding:14px}}
+aside h1{display:none}aside button{flex-direction:column;min-width:0;align-items:center;gap:0;font-size:11px;padding:6px 3px}main{padding:14px}}
 @media print{aside,.no-print,button{display:none!important}#app{display:block}body{background:#fff}.box{break-inside:avoid}.hero,.bank{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style></head><body>
 
@@ -51,7 +51,7 @@ aside h1{display:none}aside button{flex-direction:column;align-items:center;gap:
 <button class="pri">Entrar</button></form></div>
 
 <div id="app" hidden>
-<aside id="nav"><h1>Meu financeiro</h1><button data-t="painel" class=on><span aria-hidden="true">◈</span>Início</button><button data-t="lancar"><span aria-hidden="true">＋</span>Lançar</button><button data-t="extrato"><span aria-hidden="true">☰</span>Extrato</button><button data-t="categorias"><span aria-hidden="true">✿</span>Categorias</button><button data-t="sair"><span aria-hidden="true">⏻</span>Sair</button></aside>
+<aside id="nav"><h1>Meu financeiro</h1><button data-t="painel" class=on><span aria-hidden="true">◈</span>Início</button><button data-t="lancar"><span aria-hidden="true">＋</span>Lançar</button><button data-t="previsto"><span aria-hidden="true">◔</span>Previsto</button><button data-t="extrato"><span aria-hidden="true">☰</span>Extrato</button><button data-t="categorias"><span aria-hidden="true">✿</span>Categorias</button><button data-t="sair"><span aria-hidden="true">⏻</span>Sair</button></aside>
 <main>
 <p id="teste" class="box out" hidden>Modo teste: os dados ficam só neste navegador. Configure o Supabase antes de usar de verdade.</p>
 <div class="row no-print" style="margin-bottom:14px">
@@ -80,6 +80,15 @@ aside h1{display:none}aside button{flex-direction:column;align-items:center;gap:
 <button class="pri">Salvar lançamento</button><button type="button" id="limpar">Limpar</button>
 </form><p id="msg" role="status"></p></div></section>
 
+<section id="previsto" hidden><div class="box no-print"><h2>Novo previsto</h2>
+<form id="fp"><label>Tipo<select name="tipo"><option value="saida">Saída</option><option value="entrada">Entrada</option></select></label>
+<label>Mês<input name="mes" type="month" required></label>
+<label>Descrição<input name="descricao" maxlength="100" required placeholder="Ex.: faculdade"></label>
+<label>Categoria<select name="categoria"></select></label>
+<label>Valor previsto (R$)<input name="valor" type="number" step="0.01" min="0.01" required></label>
+<label>Repetir por quantos meses<input name="vezes" type="number" min="1" max="24" value="1" required></label>
+<button class="pri">Salvar previsto</button></form></div>
+<div class="box"><p id="resPrev"></p><div class="scroll"><table id="tp"></table></div></div></section>
 <section id="extrato" hidden><div class="box">
 <div class="row no-print"><select id="fBanco"></select><select id="fCat"></select><input id="busca" placeholder="Buscar observação">
 <button id="xlsx" class="pri">Exportar para Excel</button></div>
@@ -103,7 +112,8 @@ const FORMAS=["Pix","Cartão de débito","Cartão de crédito","Dinheiro","Bolet
 const FIXAS=["Investimento","Saldo inicial"];
 const PADRAO=[...["Beleza","Supermercado","Alimentação","Roupas","Presentes","Igreja","Investimento","Moradia","Transporte","Saúde","Estudos","Outros"].map(nome=>({tipo:"saida",nome})),...["Salário","Renda extra","Presente recebido","Rendimento","Saldo inicial","Outros"].map(nome=>({tipo:"entrada",nome}))];
 const CORES=["#d6246e","#ff7a45","#7a1b5c","#ffb547","#8b3fc7","#f0627e","#0f8a6a","#c2410c","#e8a0bf","#a16207","#be123c","#9d8a94"];
-let cats=[];
+let cats=[], previstos=[], realizando=null;
+const real=v=>dados.find(x=>x.id===v.lancamento_id);
 const nomes=t=>cats.filter(c=>c.tipo==t).map(c=>c.nome);
 const $=s=>document.querySelector(s), f=$("#f"), sb=SUPABASE_URL?supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
 let dados=[], editando=null, graficos=[];
@@ -129,12 +139,16 @@ async function carregar(){
     dados.push(...data);if(data.length<1000)break}}
   dados.sort((a,b)=>b.data.localeCompare(a.data));desenhar();
 }
+let novoId=null;
 async function gravar(reg,apagar){
+  novoId=null;
   if(sb){const t=sb.from("lancamentos");
-    const {error}=apagar?await t.delete().eq("id",apagar):editando?await t.update(reg).eq("id",editando):await t.insert(reg);
-    if(error){alert("Não salvou: "+error.message);return false}}
+    const {data,error}=apagar?await t.delete().eq("id",apagar):editando?await t.update(reg).eq("id",editando):await t.insert(reg).select("id").single();
+    if(error){alert("Não salvou: "+error.message);return false}
+    if(!apagar&&!editando)novoId=data.id}
   else{const id=apagar||editando;const l=dados.filter(x=>x.id!==id);
-    if(!apagar)l.push({...reg,id:id||crypto.randomUUID()});
+    if(!apagar){const n=id||crypto.randomUUID();if(!id)novoId=n;l.push({...reg,id:n})}
+    
     localStorage.setItem("fin",JSON.stringify(l))}
   await carregar();return true;
 }
@@ -148,9 +162,48 @@ async function carregarCats(){
   listas();
 }
 function listas(){
-  campos();$("#fCat").innerHTML=opts([...new Set([...cats.map(c=>c.nome),...dados.map(x=>x.categoria)])],"Todas as categorias");
+  campos();catsPrev();$("#fCat").innerHTML=opts([...new Set([...cats.map(c=>c.nome),...dados.map(x=>x.categoria)])],"Todas as categorias");
   $("#tc").innerHTML="<tr><th>Categoria<th>Tipo<th class=num>Limite<th>"+cats.map((c,n)=>`<tr><td>${esc(c.nome)}<td>${c.tipo=="saida"?"Saída":"Entrada"}<td class=num>${c.limite?brl(cent(c.limite)):"sem limite"}<td class=num>${FIXAS.includes(c.nome)?"":`<button data-n="${n}">Excluir</button>`}`).join("");
 }
+const fp=$("#fp");
+function catsPrev(){fp.categoria.innerHTML=opts(nomes(fp.tipo.value))}
+async function carregarPrev(){
+  if(!sb)previstos=JSON.parse(localStorage.getItem("prev")||"[]");
+  else{const {data,error}=await sb.from("previstos").select("*").order("mes").order("descricao");
+    if(error)return alert("Não consegui carregar os previstos. Você rodou o previstos.sql? "+error.message);
+    previstos=data}
+}
+async function mudarPrev(acao,v){
+  if(sb){const t=sb.from("previstos");
+    const {error}=acao=="novo"?await t.insert(v):acao=="apagar"?await t.delete().eq("id",v.id):await t.update({lancamento_id:v.lancamento_id}).eq("id",v.id);
+    if(error){alert("Não salvou: "+error.message);return false}}
+  else{if(acao=="novo")previstos.push(...v.map(x=>({...x,id:crypto.randomUUID()})));
+    else if(acao=="apagar")previstos=previstos.filter(x=>x.id!==v.id);
+    else previstos.find(x=>x.id===v.id).lancamento_id=v.lancamento_id;
+    localStorage.setItem("prev",JSON.stringify(previstos))}
+  await carregarPrev();desenhar();return true;
+}
+const prevPeriodo=()=>previstos.filter(v=>$("#tudo").checked||v.mes==$("#mes").value);
+function tabelaPrev(){
+  const l=prevPeriodo(),s=l.filter(v=>v.tipo=="saida"),feitos=s.filter(real);
+  $("#resPrev").textContent=`Saídas previstas ${brl(soma(s))}. Já realizado ${brl(soma(feitos.map(real)))}. Ainda a pagar ${brl(soma(s.filter(v=>!real(v))))}.`;
+  $("#tp").innerHTML="<tr><th>Mês<th>Descrição<th>Categoria<th class=num>Previsto<th class=num>Realizado<th>Situação<th>"+(l.map(v=>{const r=real(v),dif=r?cent(r.valor)-cent(v.valor):0;
+    const sit=!r?"Pendente":!dif?"Igual ao previsto":`${brl(Math.abs(dif))} ${dif>0?"acima":"abaixo"}`;
+    return `<tr><td>${v.mes.slice(5)}/${v.mes.slice(0,4)}<td>${esc(v.descricao)}<td>${esc(v.categoria)}<td class=num>${brl(cent(v.valor))}<td class=num>${r?brl(cent(r.valor)):"-"}<td>${sit}<td class=num>${r?"":`<button data-ok="${v.id}">Realizar</button> `}<button data-x="${v.id}">Excluir</button>`}).join("")||"<tr><td colspan=7>Nada previsto neste período. Cadastre o primeiro acima.")
+}
+fp.tipo.onchange=catsPrev;
+fp.onsubmit=async e=>{e.preventDefault();const c=Object.fromEntries(new FormData(fp)),[a,m]=c.mes.split("-").map(Number);
+  const linhas=Array.from({length:+c.vezes},(_,n)=>({tipo:c.tipo,mes:new Date(Date.UTC(a,m-1+n,1)).toISOString().slice(0,7),descricao:c.descricao.trim(),categoria:c.categoria,valor:cent(c.valor)/100}));
+  const botao=e.submitter;botao.disabled=true;
+  if(await mudarPrev("novo",linhas)){fp.descricao.value=fp.valor.value="";fp.vezes.value=1}
+  botao.disabled=false};
+$("#tp").onclick=e=>{const {ok,x}=e.target.dataset,v=previstos.find(v=>v.id==(ok||x));if(!v)return;
+  if(x){if(confirm("Excluir este previsto? O lançamento real, se houver, continua."))mudarPrev("apagar",v);return}
+  limpar();f.tipo.value=v.tipo;campos();
+  if(!nomes(v.tipo).includes(v.categoria))f.categoria.add(new Option(v.categoria));
+  f.categoria.value=v.categoria;f.valor.value=v.valor;f.obs.value=v.descricao;
+  f.data.value=hoje().startsWith(v.mes)?hoje():v.mes+"-01";
+  realizando=v.id;$("#tituloForm").textContent="Realizar: "+v.descricao+" (confira data, banco, forma e valor)";aba("lancar")};
 async function salvarCat(c,apagar){
   if(sb){const t=sb.from("categorias");
     const {error}=apagar?await t.delete().eq("id",c.id):await t.upsert(c,{onConflict:"user_id,tipo,nome"});
@@ -197,7 +250,10 @@ function desenhar(){
   grafico("Evolução do seu saldo","line",rot,[{label:"Saldo",data:meses.map(saldoAte),borderColor:"#d6246e",backgroundColor:"#d6246e22",fill:true,tension:.3}]);
   const dias=Array.from({length:31},(_,n)=>n+1);
   grafico("Gastos por dia do mês","bar",dias,[{label:"Gastos",backgroundColor:"#f0627e",borderRadius:6,data:dias.map(n=>soma(gastos(p).filter(x=>+x.data.slice(8)==n))/100)}]);
-  extrato();
+  const pm=prevPeriodo().filter(v=>v.tipo=="saida"),cp=[...new Set(pm.map(v=>v.categoria))];
+  const barra=(label,cor,fn)=>({label,backgroundColor:cor,borderRadius:6,data:cp.map(c=>fn(c)/100)});
+  grafico("Previsto x realizado","bar",cp,[barra("Previsto","#ffb547",c=>soma(pm.filter(v=>v.categoria==c))),barra("Realizado","#d6246e",c=>soma(pm.filter(v=>v.categoria==c&&real(v)).map(real)))]);
+  tabelaPrev();extrato();
 }
 
 function filtrados(){
@@ -216,8 +272,8 @@ function campos(){
   const atual=f.categoria.value;f.categoria.innerHTML=opts(nomes(t=="entrada"?"entrada":"saida"));
   if([...f.categoria.options].some(o=>o.value==atual))f.categoria.value=atual;
 }
-function limpar(){editando=null;f.reset();f.data.value=hoje();campos();$("#tituloForm").textContent="Novo lançamento"}
-function aba(t){["painel","lancar","extrato","categorias"].forEach(s=>$("#"+s).hidden=s!=t);
+function limpar(){editando=null;realizando=null;f.reset();f.data.value=hoje();campos();$("#tituloForm").textContent="Novo lançamento"}
+function aba(t){["painel","lancar","previsto","extrato","categorias"].forEach(s=>$("#"+s).hidden=s!=t);
   document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t==t))}
 
 f.banco.innerHTML=f.destino.innerHTML=opts(Object.keys(BANCOS));f.forma.innerHTML=opts(FORMAS);
@@ -229,7 +285,8 @@ f.onsubmit=async e=>{e.preventDefault();
   if(r.tipo=="transferencia"){if(r.banco==r.destino)return alert("Escolha dois bancos diferentes.");r.categoria=r.forma="Transferência"}
   else r.destino=null;
   const botao=e.submitter;botao.disabled=true;
-  if(await gravar(r)){const d=r.data;limpar();f.data.value=d;$("#msg").textContent="Lançamento salvo."}
+  const alvo=r.tipo=="transferencia"?null:previstos.find(v=>v.id===realizando);
+  if(await gravar(r)){if(alvo&&novoId)await mudarPrev("vincular",{id:alvo.id,lancamento_id:novoId});const d=r.data;limpar();f.data.value=d;$("#msg").textContent="Lançamento salvo."}
   botao.disabled=false};
 $("#tab").onclick=e=>{const {ed,del}=e.target.dataset;
   if(del&&confirm("Excluir este lançamento?"))gravar(null,del);
@@ -238,6 +295,7 @@ $("#tab").onclick=e=>{const {ed,del}=e.target.dataset;
     if(x.tipo!="transferencia"&&!nomes(x.tipo).includes(x.categoria))f.categoria.add(new Option(x.categoria));f.categoria.value=x.categoria;editando=ed;$("#tituloForm").textContent="Editar lançamento";aba("lancar")}};
 $("#nav").onclick=async e=>{const t=e.target.closest("button")?.dataset.t;if(!t)return;
   if(t=="sair"){if(sb){await sb.auth.signOut();location.reload()}return}aba(t)};
+fp.mes.value=hoje().slice(0,7);
 ["mes","tudo"].forEach(i=>$("#"+i).onchange=desenhar);
 ["fBanco","fCat","busca"].forEach(i=>$("#"+i).oninput=extrato);
 $("#xlsx").onclick=()=>{
@@ -254,7 +312,7 @@ $("#olho").onclick=e=>{e.target.textContent=document.body.classList.toggle("ocul
 async function iniciar(){
   $("#mes").value=hoje().slice(0,7);Chart.defaults.font.family="Outfit";Chart.defaults.color="#8a6578";limpar();$("#teste").hidden=!!sb;
   if(sb){const {data}=await sb.auth.getSession();if(!data.session){$("#login").hidden=false;return}}
-  $("#login").hidden=true;$("#app").hidden=false;await carregarCats();await carregar();
+  $("#login").hidden=true;$("#app").hidden=false;await carregarCats();await carregarPrev();await carregar();
 }
 $("#fLogin").onsubmit=async e=>{e.preventDefault();const v=e.target;
   const {error}=await sb.auth.signInWithPassword({email:v.email.value,password:v.senha.value});
