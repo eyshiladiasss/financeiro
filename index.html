@@ -91,7 +91,7 @@ aside h1{display:none}aside button{flex-direction:column;min-width:0;align-items
 <div class="box"><p id="resPrev"></p><div class="scroll"><table id="tp"></table></div></div></section>
 <section id="extrato" hidden><div class="box">
 <div class="row no-print"><select id="fBanco"></select><select id="fCat"></select><input id="busca" placeholder="Buscar observação">
-<button id="xlsx" class="pri">Exportar para Excel</button></div>
+<button id="xlsx" class="pri">Exportar para Excel</button><label>Importar planilha<input id="arq" type="file" accept=".xlsx,.xls"></label></div>
 <p id="totais"></p><div class="scroll"><table id="tab"></table></div></div></section>
 <section id="categorias" hidden><div class="box"><h2>Nova categoria ou limite</h2>
 <form id="fc"><label>Tipo<select name="tipo"><option value="saida">Saída</option><option value="entrada">Entrada</option></select></label>
@@ -309,6 +309,46 @@ $("#fc").onsubmit=async e=>{e.preventDefault();const c=Object.fromEntries(new Fo
   c.limite=c.limite?cent(c.limite)/100:null;await salvarCat(c);e.target.reset()};
 $("#tc").onclick=e=>{const c=cats[e.target.dataset.n];if(c&&confirm(`Excluir a categoria ${c.nome}? Os lançamentos antigos continuam.`))salvarCat(c,true)};
 $("#olho").onclick=e=>{e.target.textContent=document.body.classList.toggle("oculto")?"Mostrar valores":"Ocultar valores"};
+const chave=x=>[x.data,x.tipo,x.banco,x.destino||"",x.categoria,x.forma,x.obs||"",cent(x.valor)].join("|");
+const igualar=s=>String(s??"").trim().normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+const achar=(lista,v)=>lista.find(o=>igualar(o)==igualar(v));
+function lerData(v){
+  let a,m,d;
+  if(typeof v=="number"){const c=XLSX.SSF.parse_date_code(v);if(!c)return null;({y:a,m,d}=c)}
+  else{const r=String(v).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(!r)return null;[d,m,a]=r.slice(1).map(Number)}
+  const t=new Date(Date.UTC(a,m-1,d));return t.getUTCDate()==d&&t.getUTCMonth()==m-1?t.toISOString().slice(0,10):null;
+}
+const lerValor=v=>typeof v=="number"?v:Number(String(v).replace(/[R$\s]/g,"").replace(/\.(?=\d{3}(\D|$))/g,"").replace(",","."));
+async function importar(arquivo){
+  const wb=XLSX.read(await arquivo.arrayBuffer());
+  const linhas=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:"",blankrows:true});
+  const regs=[],erros=[],novas=[];
+  linhas.forEach((l,n)=>{
+    if(Object.values(l).every(v=>String(v).trim()===""))return;
+    const data=lerData(l.Data),tipo={entrada:"entrada",saida:"saida",transferencia:"transferencia"}[igualar(l.Tipo)],banco=achar(Object.keys(BANCOS),l.Banco),valor=cent(lerValor(l.Valor))/100;
+    const tr=tipo=="transferencia",destino=tr?achar(Object.keys(BANCOS),l["Para o banco"]):null;
+    let categoria="Transferência",forma="Transferência";
+    if(!tr&&tipo){const nome=String(l.Categoria).trim();categoria=achar(nomes(tipo),nome)||achar(novas.filter(c=>c.tipo==tipo).map(c=>c.nome),nome);
+      if(!categoria&&nome){categoria=nome;novas.push({tipo,nome,limite:null})}
+      forma=achar(FORMAS,l.Forma)}
+    const falta=[!data&&"data",!tipo&&"tipo",!banco&&"banco",!(valor>0)&&"valor",tr&&(!destino||destino==banco)&&"para o banco",!categoria&&"categoria",!forma&&"forma"].filter(Boolean);
+    if(falta.length)erros.push(`Linha ${n+2}: ${falta.join(", ")}`);
+    else regs.push({data,tipo,banco,destino,categoria,forma,valor,obs:String(l["Observação"]??"").trim()});
+  });
+  if(erros.length)return alert("Nada foi importado. Corrija na planilha:\n"+erros.slice(0,12).join("\n")+(erros.length>12?`\n... e mais ${erros.length-12}`:""));
+  const ja={};dados.forEach(x=>ja[chave(x)]=(ja[chave(x)]||0)+1);
+  const novos=regs.filter(x=>!(ja[chave(x)]-->0));
+  if(!novos.length)return alert("Nenhum lançamento novo na planilha.");
+  const total=t=>brl(soma(novos.filter(x=>x.tipo==t)));
+  if(!confirm(`Importar ${novos.length} lançamentos?\nEntradas: ${total("entrada")}\nSaídas: ${total("saida")}\nRepetidos ignorados: ${regs.length-novos.length}`))return;
+  for(const c of novas)await salvarCat(c);
+  if(sb){const {error}=await sb.from("lancamentos").insert(novos);if(error)return alert("Não importou: "+error.message)}
+  else localStorage.setItem("fin",JSON.stringify([...dados,...novos.map(x=>({...x,id:crypto.randomUUID()}))]));
+  $("#tudo").checked=true;await carregar();listas();alert("Importação concluída.");
+}
+$("#arq").onchange=async e=>{const a=e.target.files[0];if(!a)return;e.target.disabled=true;
+  try{await importar(a)}catch(err){alert("Não consegui ler o arquivo: "+err.message)}
+  e.target.value="";e.target.disabled=false};
 async function iniciar(){
   $("#mes").value=hoje().slice(0,7);Chart.defaults.font.family="Outfit";Chart.defaults.color="#8a6578";limpar();$("#teste").hidden=!!sb;
   if(sb){const {data}=await sb.auth.getSession();if(!data.session){$("#login").hidden=false;return}}
