@@ -21,7 +21,7 @@ No plano gratuito do GitHub, o repositório precisa ser público. Seus lançamen
 - Comece lançando o saldo atual de cada banco como **Entrada > Saldo inicial**.
 - Dinheiro que vai de um banco seu para outro é **Transferência**, para não contar como ganho ou gasto.
 - Compra no crédito: lance na data da compra. O saldo do banco já desconta na hora, então não lance o pagamento da fatura de novo.
-- Relatório: botão **Gerar relatório em PDF** (no Painel saem os gráficos; no Extrato, a lista).
+- Relatório: botão **Gerar relatório em PDF** (no Início saem os gráficos; no Extrato, a lista).
 
 ## Cuidados
 - Projetos gratuitos do Supabase podem ser pausados após dias sem uso; é só reativar no painel deles.
