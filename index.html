@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meu financeiro</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f7f8fc;--card:#fff;--ink:#1c1b33;--mut:#6b6a85;--line:#e6e6f0;--pri:#5b3df5;--in:#00a870;--out:#ff4d6d;--inv:#1677ff}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:15px/1.5 Sora,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main,header{max-width:1100px;margin:auto;padding:16px}
+header,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 12px}
+input,select,button{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+button{cursor:pointer;font-weight:600}.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+nav{display:flex;gap:6px;flex-wrap:wrap}nav .on{background:var(--ink);color:#fff}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));margin-bottom:14px}
+.charts{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;min-width:0;margin-bottom:14px}
+.grid .box{margin:0}.box b{display:block;font-size:24px}
+.bank{border:0;border-radius:18px;padding:18px;min-height:110px;display:flex;flex-direction:column;justify-content:space-between}
+.bank b{font-size:26px}
+.chart{position:relative;height:270px}
+form{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left}.num{text-align:right;white-space:nowrap}
+.in{color:var(--in)}.out{color:var(--out)}.inv{color:var(--inv)}
+#login{max-width:340px;margin:12vh auto}
+@media print{nav,.no-print,button{display:none!important}body{background:#fff}.box{break-inside:avoid}}
+</style></head><body>
+
+<div id="login" class="box" hidden><h2>Entrar no meu financeiro</h2>
+<form id="fLogin" style="grid-template-columns:1fr">
+<input name="email" type="email" placeholder="E-mail" required>
+<input name="senha" type="password" placeholder="Senha" required>
+<button class="pri">Entrar</button></form></div>
+
+<div id="app" hidden>
+<header><h1>Meu financeiro</h1>
+<nav id="nav"><button data-t="painel" class="on">Painel</button><button data-t="lancar">Lançar</button><button data-t="extrato">Extrato</button><button data-t="sair">Sair</button></nav></header>
+<main>
+<p id="teste" class="box out" hidden>Modo teste: os dados ficam só neste navegador. Configure o Supabase antes de usar de verdade.</p>
+<div class="row no-print" style="margin-bottom:14px">
+<label>Mês <input id="mes" type="month"></label>
+<label><span><input id="tudo" type="checkbox"> Ver todo o período</span></label>
+<button onclick="print()">Gerar relatório em PDF</button></div>
+
+<section id="painel">
+<div class="grid" id="bancos"></div>
+<div class="grid" id="resumo"></div>
+<div class="box"><h2>Análise da sua gerente</h2><ul id="dicas"></ul></div>
+<div class="grid charts" id="graficos"></div>
+</section>
+
+<section id="lancar" hidden><div class="box"><h2 id="tituloForm">Novo lançamento</h2>
+<form id="f">
+<label>Tipo<select name="tipo"><option value="saida">Saída</option><option value="entrada">Entrada</option><option value="transferencia">Transferência entre meus bancos</option></select></label>
+<label>Data<input name="data" type="date" required></label>
+<label>Valor (R$)<input name="valor" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
+<label>Banco<select name="banco"></select></label>
+<label id="lDest">Para o banco<select name="destino"></select></label>
+<label id="lForma">Forma<select name="forma"></select></label>
+<label id="lCat">Categoria<select name="categoria"></select></label>
+<label>Observação<input name="obs" maxlength="200" placeholder="Ex.: batom, mercado da semana"></label>
+<button class="pri">Salvar lançamento</button><button type="button" id="limpar">Limpar</button>
+</form><p id="msg" role="status"></p></div></section>
+
+<section id="extrato" hidden><div class="box">
+<div class="row no-print"><select id="fBanco"></select><select id="fCat"></select><input id="busca" placeholder="Buscar observação">
+<button id="xlsx" class="pri">Exportar para Excel</button></div>
+<p id="totais"></p><div class="scroll"><table id="tab"></table></div></div></section>
+</main></div>
+
+<script>
+// 1) COLE AQUI os dados do seu projeto Supabase (veja o README)
+const SUPABASE_URL = "";
+const SUPABASE_KEY = ""; // chave "publishable" ou "anon". NUNCA a secret/service_role
+
+const BANCOS={"Mercado Pago":["#ffe600","#14296b"],"Inter":["#ff7a00","#1c1b33"],"PicPay":["#11c76f","#062b19"]};
+const FORMAS=["Pix","Cartão de débito","Cartão de crédito","Dinheiro","Boleto","Transferência"];
+const SAIDAS=["Beleza","Supermercado","Alimentação","Roupas","Presentes","Igreja","Investimento","Moradia","Transporte","Saúde","Estudos","Outros"];
+const ENTRADAS=["Salário","Renda extra","Presente recebido","Rendimento","Saldo inicial","Outros"];
+const CORES=["#5b3df5","#ff4d6d","#00a870","#ffb000","#1677ff","#e83ecb","#00b8c4","#ff7a00","#8ac926","#8d6bff","#d7263d","#8b8aa5"];
+const $=s=>document.querySelector(s), f=$("#f"), sb=SUPABASE_URL?supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+let dados=[], editando=null, graficos=[];
+
+const cent=v=>Math.round(v*100);
+const brl=c=>(c/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+const soma=l=>l.reduce((a,x)=>a+cent(x.valor),0);
+const dataBR=d=>d.split("-").reverse().join("/");
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const opts=(l,t)=>(t?`<option value="">${t}</option>`:"")+l.map(o=>`<option>${o}</option>`).join("");
+const hoje=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const entradas=l=>l.filter(x=>x.tipo=="entrada"&&x.categoria!="Saldo inicial");
+const gastos=l=>l.filter(x=>x.tipo=="saida"&&x.categoria!="Investimento");
+const invest=l=>l.filter(x=>x.tipo=="saida"&&x.categoria=="Investimento");
+const doMes=m=>dados.filter(x=>x.data.startsWith(m));
+const periodo=()=>$("#tudo").checked?dados:doMes($("#mes").value);
+
+async function carregar(){
+  if(!sb){dados=JSON.parse(localStorage.getItem("fin")||"[]")}
+  else{dados=[];for(let i=0;;i+=1000){ // busca tudo, de 1000 em 1000
+    const {data,error}=await sb.from("lancamentos").select("*").order("data").order("id").range(i,i+999);
+    if(error){alert("Não consegui carregar: "+error.message);break}
+    dados.push(...data);if(data.length<1000)break}}
+  dados.sort((a,b)=>b.data.localeCompare(a.data));desenhar();
+}
+async function gravar(reg,apagar){
+  if(sb){const t=sb.from("lancamentos");
+    const {error}=apagar?await t.delete().eq("id",apagar):editando?await t.update(reg).eq("id",editando):await t.insert(reg);
+    if(error){alert("Não salvou: "+error.message);return false}}
+  else{const id=apagar||editando;const l=dados.filter(x=>x.id!==id);
+    if(!apagar)l.push({...reg,id:id||crypto.randomUUID()});
+    localStorage.setItem("fin",JSON.stringify(l))}
+  await carregar();return true;
+}
+
+function grafico(titulo,tipo,labels,sets,deitado){
+  const d=document.createElement("div");d.className="box";
+  d.innerHTML=`<h2>${titulo}</h2><div class="chart"><canvas></canvas></div>`;$("#graficos").append(d);
+  graficos.push(new Chart(d.querySelector("canvas"),{type:tipo,data:{labels,datasets:sets},options:{maintainAspectRatio:false,indexAxis:deitado?"y":"x",plugins:{legend:{display:tipo!="bar"||sets.length>1,position:"bottom"},tooltip:{callbacks:{label:c=>`${c.dataset.label||c.label}: ${brl(cent(c.raw))}`}}}}}));
+}
+const agrupar=(l,k)=>Object.entries(l.reduce((a,x)=>(a[x[k]]=(a[x[k]]||0)+cent(x.valor),a),{})).sort((a,b)=>b[1]-a[1]);
+
+function desenhar(){
+  const p=periodo();
+  $("#bancos").innerHTML=Object.entries(BANCOS).map(([b,[fundo,texto]])=>{
+    let s=0;dados.forEach(x=>{const v=cent(x.valor);
+      if(x.banco==b)s+=x.tipo=="entrada"?v:-v;
+      if(x.tipo=="transferencia"&&x.destino==b)s+=v});
+    return `<div class="bank" style="background:${fundo};color:${texto}">${b}<span>Saldo atual<b>${brl(s)}</b></span></div>`}).join("");
+  const e=soma(entradas(p)),g=soma(gastos(p)),i=soma(invest(p));
+  $("#resumo").innerHTML=[["Entrou",e,"in"],["Gastou",g,"out"],["Investiu",i,"inv"],["Sobrou",e-g-i,e-g-i<0?"out":"in"]]
+    .map(([n,v,c])=>`<div class="box">${n}<b class="${c}">${brl(v)}</b></div>`).join("");
+  dicas(p,e,g,i);
+
+  graficos.forEach(c=>c.destroy());graficos=[];$("#graficos").innerHTML="";
+  const meses=[...new Set(dados.map(x=>x.data.slice(0,7)))].sort().filter(m=>$("#tudo").checked||m<=$("#mes").value).slice(-12);
+  const nomes=meses.map(m=>m.slice(5)+"/"+m.slice(0,4));
+  const serie=(nome,fn,cor)=>({label:nome,backgroundColor:cor,borderRadius:6,data:meses.map(m=>soma(fn(doMes(m)))/100)});
+  grafico("Entradas x saídas por mês","bar",nomes,[serie("Entradas",entradas,"#00a870"),serie("Gastos",gastos,"#ff4d6d"),serie("Investimento",invest,"#1677ff")]);
+  grafico("Investimento mês a mês","bar",nomes,[serie("Investimento",invest,"#1677ff")]);
+  const pizza=(t,tipo,l,k,deitado)=>{const a=agrupar(l,k);grafico(t,tipo,a.map(x=>x[0]),[{data:a.map(x=>x[1]/100),backgroundColor:CORES}],deitado)};
+  pizza("Para onde foi o dinheiro","doughnut",gastos(p),"categoria");
+  pizza("Onde você mais gasta","bar",gastos(p),"categoria",true);
+  pizza("Gastos por forma de pagamento","pie",gastos(p),"forma");
+  pizza("Gastos por banco","pie",gastos(p),"banco");
+  pizza("Entradas por banco","bar",entradas(p),"banco");
+  extrato();
+}
+
+function dicas(p,e,g,i){
+  const d=[],cat=agrupar(gastos(p),"categoria");
+  if(!p.length)d.push("Ainda não há lançamentos neste período. Comece em “Lançar”.");
+  if(e&&g+i>e)d.push(`As saídas passaram as entradas em ${brl(g+i-e)}. Segure as compras que podem esperar.`);
+  if(e)d.push(`Você investiu ${Math.round(i/e*100)}% do que entrou. Uma meta comum é 10% a 20%, se couber no seu orçamento.`);
+  if(cat.length)d.push(`Maior gasto: ${cat[0][0]}, com ${brl(cat[0][1])} (${Math.round(cat[0][1]/g*100)}% dos gastos). Cortar 10% aí economiza ${brl(Math.round(cat[0][1]*.1))}.`);
+  if(!$("#tudo").checked){
+    const [a,m]=$("#mes").value.split("-").map(Number);
+    const ant=new Date(Date.UTC(a,m-2,1)).toISOString().slice(0,7);
+    const antes=Object.fromEntries(agrupar(gastos(doMes(ant)),"categoria"));
+    cat.forEach(([c,v])=>{if(antes[c]&&v>antes[c]*1.15)d.push(`${c} subiu ${brl(v-antes[c])} em relação ao mês anterior.`)});
+  }
+  $("#dicas").innerHTML=d.map(t=>`<li>${esc(t)}</li>`).join("");
+}
+
+function filtrados(){
+  const b=$("#fBanco").value,c=$("#fCat").value,q=$("#busca").value.toLowerCase();
+  return periodo().filter(x=>(!b||x.banco==b||x.destino==b)&&(!c||x.categoria==c)&&(x.obs||"").toLowerCase().includes(q));
+}
+function extrato(){
+  const l=filtrados();
+  $("#totais").textContent=`${l.length} lançamentos. Entradas ${brl(soma(l.filter(x=>x.tipo=="entrada")))} e saídas ${brl(soma(l.filter(x=>x.tipo=="saida")))}`;
+  $("#tab").innerHTML="<tr><th>Data<th>Banco<th>Categoria<th>Forma<th>Observação<th class=num>Valor<th></tr>"+l.map(x=>`<tr><td>${dataBR(x.data)}<td>${x.banco}${x.destino?" → "+x.destino:""}<td>${x.categoria}<td>${x.forma}<td>${esc(x.obs)}<td class="num ${x.tipo=="entrada"?"in":x.tipo=="saida"?"out":""}">${x.tipo=="saida"?"−":x.tipo=="entrada"?"+":""}${brl(cent(x.valor))}<td class=num><button data-ed="${x.id}">Editar</button> <button data-del="${x.id}">Excluir</button>`).join("");
+}
+
+function campos(){
+  const t=f.tipo.value,tr=t=="transferencia";
+  $("#lDest").hidden=!tr;$("#lForma").hidden=$("#lCat").hidden=tr;
+  const atual=f.categoria.value;f.categoria.innerHTML=opts(t=="entrada"?ENTRADAS:SAIDAS);
+  if([...f.categoria.options].some(o=>o.value==atual))f.categoria.value=atual;
+}
+function limpar(){editando=null;f.reset();f.data.value=hoje();campos();$("#tituloForm").textContent="Novo lançamento"}
+function aba(t){["painel","lancar","extrato"].forEach(s=>$("#"+s).hidden=s!=t);
+  document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t==t))}
+
+f.banco.innerHTML=f.destino.innerHTML=opts(Object.keys(BANCOS));f.forma.innerHTML=opts(FORMAS);
+$("#fBanco").innerHTML=opts(Object.keys(BANCOS),"Todos os bancos");
+$("#fCat").innerHTML=opts([...new Set([...SAIDAS,...ENTRADAS,"Transferência"])],"Todas as categorias");
+f.tipo.onchange=campos;
+$("#limpar").onclick=()=>{limpar();$("#msg").textContent=""};
+f.onsubmit=async e=>{e.preventDefault();
+  const r=Object.fromEntries(new FormData(f));r.valor=cent(r.valor)/100;
+  if(r.tipo=="transferencia"){if(r.banco==r.destino)return alert("Escolha dois bancos diferentes.");r.categoria=r.forma="Transferência"}
+  else r.destino=null;
+  const botao=e.submitter;botao.disabled=true;
+  if(await gravar(r)){const d=r.data;limpar();f.data.value=d;$("#msg").textContent="Lançamento salvo."}
+  botao.disabled=false};
+$("#tab").onclick=e=>{const {ed,del}=e.target.dataset;
+  if(del&&confirm("Excluir este lançamento?"))gravar(null,del);
+  if(ed){const x=dados.find(x=>x.id==ed);f.tipo.value=x.tipo;campos();
+    for(const k of ["data","valor","banco","destino","forma","categoria","obs"])if(x[k]!=null)f[k].value=x[k];
+    editando=ed;$("#tituloForm").textContent="Editar lançamento";aba("lancar")}};
+$("#nav").onclick=async e=>{const t=e.target.dataset.t;if(!t)return;
+  if(t=="sair"){if(sb){await sb.auth.signOut();location.reload()}return}aba(t)};
+["mes","tudo"].forEach(i=>$("#"+i).onchange=desenhar);
+["fBanco","fCat","busca"].forEach(i=>$("#"+i).oninput=extrato);
+$("#xlsx").onclick=()=>{
+  const linhas=filtrados().map(x=>({Data:dataBR(x.data),Tipo:{entrada:"Entrada",saida:"Saída",transferencia:"Transferência"}[x.tipo],Banco:x.banco,"Para o banco":x.destino||"",Categoria:x.categoria,Forma:x.forma,"Observação":x.obs||"",Valor:cent(x.valor)/100}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(linhas),"Extrato");
+  XLSX.writeFile(wb,`extrato-${$("#tudo").checked?"completo":$("#mes").value}.xlsx`)};
+
+async function iniciar(){
+  $("#mes").value=hoje().slice(0,7);limpar();$("#teste").hidden=!!sb;
+  if(sb){const {data}=await sb.auth.getSession();if(!data.session){$("#login").hidden=false;return}}
+  $("#login").hidden=true;$("#app").hidden=false;await carregar();
+}
+$("#fLogin").onsubmit=async e=>{e.preventDefault();const v=e.target;
+  const {error}=await sb.auth.signInWithPassword({email:v.email.value,password:v.senha.value});
+  error?alert("E-mail ou senha incorretos."):iniciar()};
+iniciar();
+</script></body></html>
